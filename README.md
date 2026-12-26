@@ -28,18 +28,34 @@ python3 -m unittest
 
 ## Results
 
-About 4 million rounds each, with bets of 1 to 12 units and a bankroll of 1,000 units:
+The [report](docs/report/report.pdf) explains the mathematics and the Monte Carlo simulation. Its main results, from about 4 million rounds each, with bets of 1 to 12 units and a bankroll of 1,000 units:
 
 | Strategy | Average bet | Return per unit bet | Units per 100 rounds | Risk of ruin |
 |---|---|---|---|---|
-| Adaptive | 1.64 | +0.78% ± 0.17% | +1.28 ± 0.28 | 4% |
-| Hi-Lo count | 1.61 | +0.33% ± 0.16% | +0.53 ± 0.26 | 23% |
-| Adaptive, flat bets | 1.00 | -0.28% ± 0.11% | -0.28 ± 0.11 | 100% |
-| Basic strategy | 1.00 | -0.52% ± 0.11% | -0.52 ± 0.11 | 100% |
-| Mimic the dealer | 1.00 | -5.72% ± 0.10% | -5.72 ± 0.10 | 100% |
-| Never bust | 1.00 | -6.10% ± 0.09% | -6.10 ± 0.09 | 100% |
+| Adaptive | 1.64 | +0.87% ± 0.17% | +1.42 ± 0.28 | 3% |
+| Hi-Lo count | 1.62 | +0.42% ± 0.16% | +0.67 ± 0.26 | 16% |
+| Adaptive, flat bets | 1.00 | -0.29% ± 0.11% | -0.29 ± 0.11 | 100% |
+| Basic strategy | 1.00 | -0.51% ± 0.11% | -0.51 ± 0.11 | 100% |
+| Mimic the dealer | 1.00 | -5.71% ± 0.10% | -5.71 ± 0.10 | 100% |
+| Never bust | 1.00 | -6.05% ± 0.09% | -6.05 ± 0.09 | 100% |
 
-Margins are 95%. `python3 -m blackjack.compare 4000000` reruns the comparison and takes several minutes.
+Margins are 95%.
+
+To rebuild the report you need matplotlib and LaTeX. The simulation takes about eight minutes:
+
+```bash
+python3 -m blackjack.simulation
+```
+
+```bash
+python3 -m blackjack.figures
+```
+
+Then run this twice from `docs/report`, so the contents page is right:
+
+```bash
+pdflatex report.tex
+```
 
 ## Rules assumed
 
@@ -51,4 +67,6 @@ Six decks with 75% dealt, dealer stands on all 17s and checks for blackjack, bla
 |---|---|
 | `blackjack/engine.py` | Rules, EV model, edge estimate and strategies |
 | `blackjack/compare.py` | Simulation and basic strategy chart |
+| `blackjack/simulation.py` | Monte Carlo simulation for the report |
+| `blackjack/figures.py` | Numbers and figures for the report |
 | `tests/test_engine.py` | Tests |

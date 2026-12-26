@@ -1,0 +1,215 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern,amsmath,amssymb,amsthm,booktabs,graphicx,xcolor,listings,caption,float}
+\usepackage[hidelinks]{hyperref}
+\definecolor{ink2}{HTML}{666666}\definecolor{wash}{HTML}{F4F4F4}
+\newcommand{\EV}{\mathrm{EV}}\newcommand{\E}{\mathbb{E}}\renewcommand{\P}{\mathbb{P}}
+\newtheorem{problem}{Problem}
+\theoremstyle{definition}\newtheorem*{solution}{Solution}
+\newcommand{\answer}[1]{\par\smallskip\noindent\textbf{Answer.} #1\par}
+\newcommand{\incode}[1]{\par\smallskip\noindent{\small\textcolor{ink2}{In the code: #1}}\par}
+\lstset{basicstyle=\ttfamily\small,backgroundcolor=\color{wash},frame=none,columns=fullflexible,keepspaces=true,
+  xleftmargin=6pt,framexleftmargin=6pt,aboveskip=8pt,belowskip=8pt,showstringspaces=false}
+\captionsetup{font=small,labelfont=bf}
+\setlength{\parindent}{0pt}\setlength{\parskip}{6pt}
+\graphicspath{{figures/}}
+\title{\textbf{An Adaptive Blackjack Strategy}\\[4pt]\large Monte Carlo report}
+\author{}
+\date{December 2026}
+\begin{document}
+\maketitle
+\begin{abstract}\noindent
+This report tests a blackjack strategy that recalculates the best play from the cards still in the shoe and bets in proportion to its estimated advantage. Over 4 million simulated rounds it earned $+0.87\%\pm0.17\%$ per unit bet, against $+0.42\%$ for the classic Hi-Lo count and $-0.51\%$ for basic strategy. Most of the gain comes from bet sizing, not from better play. The advantage is small next to the swings: after 10{,}000 rounds almost a third of simulated players are still behind.
+\end{abstract}
+\tableofcontents
+\newpage
+
+\section{Overview}
+\subsection{The questions}
+\begin{center}\small\begin{tabular}{@{}lll@{}}\toprule
+Question & Mathematics & Section\\\midrule
+What is the best play with a given hand? & Expected value, recursion & \ref{sec:play}\\
+When and how much should you bet? & Linearisation, Kelly criterion & \ref{sec:bet}\\
+Which strategy wins, and by how much? & Monte Carlo simulation & \ref{sec:results}\\
+How large are the swings? & Random walks, resampling & \ref{sec:bank}\\\bottomrule
+\end{tabular}\end{center}
+
+\subsection{Rules used here}
+Player and dealer try to get closer to 21 without going over, which is called a \emph{bust}. Aces count 1 or 11, and a hand with an ace counted as 11 is \emph{soft}. One dealer card is face up. The player acts first and loses at once after a bust, which is the source of the casino's advantage.
+
+The simulation uses six decks and shuffles after 75\% of the cards. The dealer stands on every 17 and checks for blackjack. A blackjack pays 3 to 2. The player may double any first two cards, also after a split, and may split a pair once. Split aces get one card each. There is no surrender.
+
+\subsection{Strategies compared}
+\begin{center}\small\begin{tabular}{@{}lll@{}}\toprule
+Strategy & How it plays & How it bets\\\midrule
+Mimic the dealer & Hits up to 16 & 1 unit\\
+Never bust & Never hits a hand that could bust & 1 unit\\
+Basic strategy & Best play for a full shoe & 1 unit\\
+Hi-Lo count & Basic strategy, insurance at a high count & 1 to 12 units by the count\\
+Adaptive & Best play for the cards still unseen & 1 to 12 units by the estimated edge\\\bottomrule
+\end{tabular}\end{center}
+
+\section{The best play}\label{sec:play}
+Let $p_c$ be the share of value $c$ among the unseen cards, with $c=1$ for an ace and $c=10$ for tens and faces. Every value below is per unit of the opening bet. Draws are treated as independent, which is accurate when many cards remain.
+
+\begin{problem}How likely is each final total of the dealer?\end{problem}
+\begin{solution}
+Let $D_h(x)$ be the chance that a dealer with hand $h$ finishes on $x$, which is 17 to 21 or a bust. A hand of 17 or more is final. Otherwise the dealer draws:
+\[ D_h(x)=\sum_{c=1}^{10}p_c\,D_{h+c}(x). \]
+Every draw brings the hand closer to a final total, so the recursion ends. With an ace or a ten showing, the dealer has already checked for blackjack, so that hole card is excluded and the rest are rescaled.
+\end{solution}
+\textbf{Example.} From a full shoe, a dealer showing 6 busts 42.3\% of the time and a dealer showing 10 only 23.0\%. That is why the player should be patient against a 6 and take risks against a 10.
+
+\newpage
+\begin{problem}Should you stand, hit, double or split?\end{problem}
+\begin{solution}
+Standing on total $t$ against up card $u$ wins when the dealer busts or ends lower:
+\[ S(t,u)=\P(\text{bust})+\P(D<t)-\P(D>t). \]
+After a hit you may choose again, so with $S=H=-1$ for a bust
+\[ H(h,u)=\sum_c p_c\max\{S(h+c,u),\,H(h+c,u)\}. \]
+Doubling buys exactly one card at twice the stake, $2\sum_c p_c\,S(h+c,u)$. A split is worth twice the value of one new hand that starts with a single card of the pair. The best play is the option with the largest value.
+\end{solution}
+\textbf{Example: 16 against a 10.} This is one of the closest decisions in the game:
+\begin{center}\begin{tabular}{@{}lrrl@{}}\toprule
+Unseen cards & Stand & Hit & Best play\\\midrule
+Full shoe, 31\% tens & $-0.5404$ & $-0.5398$ & Hit\\
+Rich shoe, 37\% tens & $-0.6097$ & $-0.6620$ & Stand\\\bottomrule
+\end{tabular}\end{center}
+Basic strategy always hits here. The adaptive strategy changes its mind when enough tens are left, because a ten breaks the hand.
+\incode{\texttt{Model} in \texttt{blackjack/engine.py}}
+
+\section{When and how much to bet}\label{sec:bet}
+\begin{problem}How large is the player's advantage before the cards are dealt?\end{problem}
+\begin{solution}
+Averaging the best play over all starting hands and up cards gives the value of a round, $g(p)$. For a full shoe it is $g(p^0)=-0.57\%$, the house edge. Computing $g$ before every bet is slow, so replace it by its tangent at the full shoe:
+\[ g(p)\approx g(p^0)+\sum_{c}w_c\,(p_c-p_c^0). \]
+\begin{center}\small\begin{tabular}{@{}lrrrrrrrrrr@{}}\toprule
+Card & A & 2 & 3 & 4 & 5 & 6 & 7 & 8 & 9 & 10\\\midrule
+$w_c$ & $+0.30$ & $-0.20$ & $-0.22$ & $-0.30$ & $-0.38$ & $-0.23$ & $-0.14$ & $+0.01$ & $+0.10$ & $+0.26$\\\bottomrule
+\end{tabular}\end{center}
+\end{solution}
+High cards left in the shoe help the player, because they make blackjacks and break the dealer. Fives help the dealer most. The Hi-Lo count is a rough version of this table: it scores 2 to 6 as one group, tens and aces as another, and ignores 7 to 9.
+
+\textbf{Insurance} is a separate bet that pays 2 to 1 if the hole card is a ten. It is profitable exactly when $p_{10}>\frac13$, and only then does the adaptive strategy take it.
+
+\begin{problem}How much should you bet with advantage $\mu$ and variance $\sigma^2$ per unit?\end{problem}
+\begin{solution}
+Betting a fraction $f$ of the bankroll $W$ grows its logarithm by about
+\[ \E\log(1+fX)\approx f\mu-\tfrac12f^2\sigma^2, \]
+which is largest at $f^*=\mu/\sigma^2$. This is the Kelly criterion \cite{kelly}. Betting half as much keeps three quarters of the growth, because $\tfrac12-\tfrac18=\tfrac38$ against $\tfrac12$, and halves the swings.
+\end{solution}
+\answer{Bet $\frac12\,\mu W/\sigma^2$. Here $W=1{,}000$ units and $\sigma^2=1.3$, rounded to whole units and kept between 1 and 12. At an estimated edge of 1\% the bet is 4 units.}
+
+The bankroll in this formula stays at 1{,}000 units, so bets do not grow with winnings. Both counting strategies use the same rule. Hi-Lo estimates its edge as 0.5\% for each point of the true count above 1.
+\incode{\texttt{edge} and \texttt{kelly\_bet} in \texttt{blackjack/engine.py}}
+
+\section{Results of the simulation}\label{sec:results}
+\subsection{Method}
+\begin{problem}How do you measure a strategy whose edge is far smaller than its luck?\end{problem}
+\begin{solution}
+Shuffle a shoe, play it to the 75\% mark, and repeat for $n$ shoes. If shoe $i$ brings a net result $X_i$ on total opening bets $B_i$, the return per unit bet is the ratio
+\[ \hat r=\frac{\sum_i X_i}{\sum_i B_i},\qquad \text{with 95\% interval}\quad \hat r\pm1.96\,\frac{s}{\bar B\sqrt n}, \]
+where $s$ is the standard deviation of $X_i-\hat rB_i$ and $\bar B$ is the average of $B_i$. Rounds from one shoe share its cards, so the shoe, not the round, is the unit of observation.
+\end{solution}
+Each strategy plays about 93{,}000 shoes, or 4 million rounds. All of them start from the same shuffled shoes, so differences between strategies are less noisy than the results themselves.
+\begin{figure}[H]\centering\includegraphics{convergence}
+\caption{The estimates settle as rounds accumulate. The shaded bands are 95\% intervals. After 10{,}000 rounds the two strategies cannot be told apart.}\end{figure}
+
+\subsection{Which strategy wins?}
+\begin{center}\small\begin{tabular}{@{}lrrrrr@{}}\toprule
+Strategy & Average bet & Return per unit bet & Units per 100 rounds & SD & Ruin\\\midrule
+Adaptive & 1.64 & $+0.87\%\pm0.17\%$ & $+1.42\pm0.28$ & 28.8 & 3\%\\
+Hi-Lo count & 1.62 & $+0.42\%\pm0.16\%$ & $+0.67\pm0.26$ & 26.9 & 16\%\\
+Adaptive, always 1 unit & 1.00 & $-0.29\%\pm0.11\%$ & $-0.29\pm0.11$ & 11.5 & 100\%\\
+Basic strategy & 1.00 & $-0.51\%\pm0.11\%$ & $-0.51\pm0.11$ & 11.4 & 100\%\\
+Mimic the dealer & 1.00 & $-5.71\%\pm0.10\%$ & $-5.71\pm0.10$ & 9.8 & 100\%\\
+Never bust & 1.00 & $-6.05\%\pm0.09\%$ & $-6.05\pm0.09$ & 9.9 & 100\%\\\bottomrule
+\end{tabular}\end{center}
+SD is the standard deviation per 100 rounds, in units. Ruin is the chance of ever losing 1{,}000 units, from the formula in Section \ref{sec:bank}.
+
+\begin{itemize}\setlength{\itemsep}{2pt}
+\item \textbf{The adaptive strategy beats Hi-Lo} by $0.75\pm0.24$ units per 100 rounds on the same shoes.
+\item \textbf{Bet sizing matters most.} Better play alone gains $0.22\pm0.07$ units per 100 rounds over basic strategy and still loses. Varying the bet turns that loss into a profit.
+\item \textbf{Simple rules are expensive.} Copying the dealer or refusing to risk a bust costs more than ten times as much as basic strategy.
+\end{itemize}
+Even basic strategy loses more rounds than it wins: 43.3\% won, 8.8\% tied and 47.9\% lost. Blackjacks, doubles and splits recover most of the difference.
+
+\subsection{Is the estimated edge right?}
+The strategy bets on an estimate, so the estimate has to be honest. Sort the 4 million rounds by the edge estimated \emph{before} the bet, and compare it with the average result.
+\begin{figure}[H]\centering\includegraphics{calibration}
+\caption{Estimated edge against the simulated result per unit, for the adaptive strategy. Groups with fewer than 5{,}000 rounds are left out.}\end{figure}
+Results rise with the estimate, and most groups lie on or slightly above the line, so the strategy tends to understate its advantage. For example, rounds estimated at $+0.98\%$ returned $+1.51\%\pm0.52\%$. Part of the gap is expected: the estimate leaves out insurance, and a tangent lies below a function that curves upwards. A cautious estimate leads to smaller bets, which is the safer mistake. Favourable rounds are rare: only about one in five has an estimated edge above 0.25\%.
+
+\subsection{How deep the shoe is dealt}
+\begin{center}\small\begin{tabular}{@{}lrr@{}}\toprule
+ & \multicolumn{2}{c}{Units per 100 rounds}\\\cmidrule(l){2-3}
+Share of the shoe dealt & Hi-Lo count & Adaptive\\\midrule
+50\% & $+0.02\pm0.35$ & $+0.20\pm0.36$\\
+75\% & $+0.67\pm0.26$ & $+1.42\pm0.28$\\
+90\% & $+1.79\pm0.67$ & $+3.76\pm0.72$\\\bottomrule
+\end{tabular}\end{center}
+The 50\% and 90\% rows use 1 million rounds each. If the casino shuffles after half the shoe, neither strategy has an advantage that this simulation can detect. The composition of the shoe only becomes informative once many cards are gone.
+\incode{\texttt{blackjack/simulation.py}, \texttt{blackjack/figures.py}}
+
+\section{The long run}\label{sec:bank}
+\begin{problem}How likely is a winning player to go broke?\end{problem}
+\begin{solution}
+Treat the results as a random walk with drift $\mu$ and standard deviation $\sigma$ per 100 rounds. For Brownian motion that starts with bankroll $W$, the chance of ever reaching zero is
+\[ \P(\text{ruin})=e^{-2\mu W/\sigma^2}\quad(\mu>0),\qquad \P(\text{ruin})=1\quad(\mu\le0). \]
+With $\mu=1.42$, $\sigma=28.8$ and $W=1{,}000$ this gives $e^{-3.4}\approx3\%$.
+\end{solution}
+\textbf{Check by resampling.} Draw whole shoes at random from the simulated ones and follow 20{,}000 players for 100{,}000 rounds each.
+\begin{figure}[H]\centering\includegraphics{bankroll}
+\caption{Results of 20{,}000 simulated players who use the adaptive strategy.}\end{figure}
+\begin{center}\small\begin{tabular}{@{}rrrrr@{}}\toprule
+Rounds & Worst 5\% below & Median & Best 5\% above & Players behind\\\midrule
+1{,}000 & $-137$ & $+14$ & $+162$ & 43.7\%\\
+10{,}000 & $-332$ & $+138$ & $+610$ & 31.4\%\\
+50{,}000 & $-348$ & $+701$ & $+1{,}772$ & 13.6\%\\
+100{,}000 & $-93$ & $+1{,}404$ & $+2{,}888$ & 6.2\%\\\bottomrule
+\end{tabular}\end{center}
+A few thousand rounds say little about whether a player has an edge.
+\begin{center}\small\begin{tabular}{@{}rrrr@{}}\toprule
+ & \multicolumn{2}{c}{Ruin within 100{,}000 rounds} & Ruin ever\\\cmidrule(lr){2-3}\cmidrule(l){4-4}
+Bankroll (units) & Simulated & Formula & Formula\\\midrule
+250 & 39.2\% & 41.5\% & 42.4\%\\
+500 & 16.0\% & 16.9\% & 18.0\%\\
+1{,}000 & 2.3\% & 2.6\% & 3.2\%\\
+2{,}000 & 0.0\% & 0.0\% & 0.1\%\\\bottomrule
+\end{tabular}\end{center}
+Simulation and formula agree closely. The simulated figures are a little lower because ruin is only checked between shoes, not within them. Bets stay on the scale chosen for 1{,}000 units in every row.
+
+\section{Verification}
+\begin{itemize}\setlength{\itemsep}{2pt}
+\item The recursion gives the known bust chances of a dealer drawing from an unlimited deck, 42.3\% with a 6 and 23.0\% with a 10.
+\item The computed play matches published basic strategy in 16 test hands.
+\item Payouts, splits, doubles and insurance are tested with fixed cards, and the hole card stays hidden until the player has finished.
+\item The simulated loss of basic strategy, $-0.51\%\pm0.11\%$, agrees with the calculated $-0.57\%$.
+\item The simulation uses new shoes. An earlier run of the same size with other shoes gave $+0.78\%\pm0.17\%$ for the adaptive strategy and $+0.33\%\pm0.16\%$ for Hi-Lo.
+\end{itemize}
+A first version of the edge estimate was about 0.8 percentage points too high, because the slopes $w_c$ were measured with too large a step. It bet on losing shoes. The error was found by comparing the estimate with the full calculation on random shoes, and that comparison is now a test.
+
+\section{Limitations}
+\begin{itemize}\setlength{\itemsep}{2pt}
+\item \textbf{The rules matter.} A dealer who hits soft 17, a 6 to 5 payout or a continuous shuffler would reduce or remove the advantage. None of these was simulated.
+\item \textbf{A person cannot play it unaided.} It tracks ten card values and recomputes the expected values at every decision.
+\item \textbf{Casinos react.} They may limit bets or refuse players who vary them, which the simulation ignores.
+\item \textbf{The model approximates.} Draws are treated as independent and the edge as linear. The play is therefore slightly below the true optimum, but the simulated results do not depend on these approximations because the cards are dealt without replacement.
+\item \textbf{One player, one table.} Other players would mean fewer rounds from each shoe.
+\end{itemize}
+
+\section{Conclusion}
+Under these rules the adaptive strategy wins, and it beats the Hi-Lo count on the same cards. The profit is about 1.4 units per 100 rounds against typical swings of 29, and it depends on varying the bet and on a shoe that is dealt deeply. Without both, blackjack remains a losing game, even with the best play.
+
+To reproduce every number:
+\begin{lstlisting}
+python3 -m blackjack.simulation
+python3 -m blackjack.figures
+\end{lstlisting}
+
+\begin{thebibliography}{9}
+\bibitem{kelly} J. L. Kelly, ``A new interpretation of information rate'', \emph{Bell System Technical Journal} 35 (1956), 917--926.
+\end{thebibliography}
+\end{document}
